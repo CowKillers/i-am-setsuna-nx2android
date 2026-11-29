@@ -45,6 +45,59 @@ novo: ele faz o survey de novo e gera um perfil novo para aquela versão.
 O port extrai o seu dump, reescreve os módulos, traduz os 866 shaders e
 gera o data pack na pasta do jogo. Nada disso volta para este repositório.
 
+O comando (a partir da raiz do checkout do nx2android):
+
+```sh
+python3 -m porter port <pasta-do-dump> -k <prod.keys> \
+  -o <pasta-do-jogo> --vulkan-driver <turnip-8g2.so> --jobs 4
+```
+
+`<pasta-do-dump>` é a pasta com o NSP 1.1.0 (ou o próprio arquivo .nsp);
+`<pasta-do-jogo>` é onde ficam o build, o perfil e o data pack
+(`0100849000BDA000_build/`). O `--vulkan-driver` é o Turnip 8g2
+(o `.so` dentro de `launcher/android/assets/turnip-8g2.zip`).
+
+### O bundle de 866 shaders
+
+Os shaders do jogo vivem em dois lugares: 706 soltos no RomFS e 160
+só dentro de `StreamingAssets/NX/assets.cpk` (um CPK com 2.686
+AssetBundles). O porter extrai os soltos; os do CPK saem com a
+ferramenta deste repo (veja `tools/README.md`):
+
+```sh
+python3 tools/cpk_extract.py --dump <RomFS>/Data \
+  --main <pasta-do-jogo>/0100849000BDA000_build/android/patched_v0/main.patched.bin \
+  --map <este-repo>/profile/0100849000BDA000/shader_map.tsv \
+  --out <pasta-de-saida>
+# gera 210 .bin em <pasta-de-saida>/cpk_shaders/ (160 fora do conjunto
+# solto) + cpk_shaders.json + cpk_shaders_fase1.log; esperado no fim:
+# "FASE 1 OK: 866 chaves reproduzidas, 144 novas a traduzir"
+# (reproducao provada 29/11/2026: os 210 DMSC sairam byte-identicos aos
+# da primeira execucao; o passo 7 roda em streaming — sem OOM)
+```
+
+Depois copie os 160 novos para a pasta de capturados e traduza:
+
+```sh
+cp <pasta-de-saida>/cpk_shaders/*.bin <pasta-do-jogo>/0100849000BDA000_build/android/captured_shaders/
+DM_GAME=0100849000BDA000 DM_GAMES_DIR=<pasta-do-jogo>/profile \
+  python3 <nx2android>/nxnative/dm/android/tools/shader_vk.py \
+  <pkg-de-shaders> <saida>/shaders.dmsv --jobs 4 \
+  --dotnet ~/dotnet/dotnet --xlate <nx2android>/nxnative/dm/gfx/tools/dmsh_xlate_bin/dmsh_xlate.dll \
+  --capture <pasta-do-jogo>/0100849000BDA000_build/android/captured_shaders
+# esperado: 866 de 866 traduzidos, 0 falhas; o bundle tem 7.458.740 bytes
+```
+
+E confira o bundle (VUID 06924, stores opacos em SPIR-V):
+
+```sh
+python3 tools/merge_dmsv.py check <saida>/shaders.dmsv
+```
+
+O `shaders.dmsv` resultante vai para `launcher/android/assets/` na
+hora de buildar o launcher (o `build.sh` o injeta se ele estiver lá;
+sem ele, o jogo importa o data pack pelo launcher).
+
 ## 2. Host
 
 Os arquivos em `host/` são as alterações deste jogo sobre o
@@ -76,19 +129,25 @@ DM_GAMES_DIR=<este-repo>/profile \
 Isso gera `host/out/libdmhost.so`. O `DM_GAMES_DIR` aponta para a pasta
 `profile/` (a pasta-mãe do perfil, não o perfil em si).
 
-> Limite honesto: o host da v21 (SHA `0578c08f…`) foi buildado a partir
-> de um fork-local do nx2android que carrega outras alterações não
-> commitadas de outros projetos. As correções de áudio do Setsuna
-> (`hle_audren.c`, catch-up da v5; `hle_audio.c`, diagnóstico de stall)
-> **estão** neste repositório desde o segundo commit — e a cola que
-> as liga ao resto do host (as declarações em `dm.h`, o despachante
-> `hle_audren_sf.c` e o gancho `audren:u` em `hle_sf.c`, mais os
-> patches de `hle_thread.c`, `hle_svc.c`, `hle_oe.c` e
-> `front_android.c`) **está** desde o terceiro commit. O build acima
-> é o caminho documentado, não um build provado: o host resultante
-> pode diferir do hash da v21, porque o fork também carrega
-> alterações de outros projetos que ficam fora daqui de propósito.
-> Veja `host/README.md`.
+> Limite honesto: o host da v22 (o mesmo da v20/v21, SHA `0578c08f…`)
+> foi buildado a partir de um fork-local do nx2android que carrega
+> outras alterações não commitadas de outros projetos. As correções de
+> áudio do Setsuna (`hle_audren.c`, catch-up da v5; `hle_audio.c`,
+> diagnóstico de stall) **estão** neste repositório desde o segundo
+> commit — e a cola que as liga ao resto do host (as declarações em
+> `dm.h`, o despachante `hle_audren_sf.c` e o gancho `audren:u` em
+> `hle_sf.c`, mais os patches de `hle_thread.c`, `hle_svc.c`, `hle_oe.c`
+> e `front_android.c`) **está** desde o terceiro commit. Os 6 patches
+> foram re-based em 29/11/2026 contra o upstream `f451c14` (a
+> verificação foi por leitura de contexto, não por `git apply` — o
+> build de prova a partir do repo ainda não foi executado; veja
+> `host/README.md`). O build acima é o caminho documentado, não um
+> build provado: o host resultante pode diferir do hash da v22, porque
+> o fork também carrega alterações de outros projetos que ficam fora
+> daqui de propósito. Veja `host/README.md`. **O que já é provado:**
+> a ferramenta do CPK (`tools/cpk_extract.py`, parametrizada, com o
+> passo 7 em streaming) reproduz os 210 DMSC byte-idênticos a partir
+> do `assets.cpk` local (29/11/2026, "FASE 1 OK: 866 chaves").
 
 ## 3. Adrenotools
 
@@ -99,6 +158,20 @@ o adrenotools (ou copiando de um checkout funcional) e aponte:
 export ADRENO_DIR=/caminho/do/adrenotools-build
 # esperado: $ADRENO_DIR/libadrenotools.so
 #           $ADRENO_DIR/src/hook/{libhook_impl,libmain_hook,libfile_redirect_hook,libgsl_alloc_hook}.so
+```
+
+Para compilar com o `build.py` do upstream (o `--adrenotools` existe
+nele), o resultado sai com os 5 `.so` **soltos** na pasta de saída —
+o launcher espera o layout com `src/hook`, então rearranje:
+
+```sh
+python3 <nx2android>/nxnative/dm/android/build.py --game 0100849000BDA000 \
+  --ndk "$ANDROID_SDK_ROOT/ndk/27.2.12479018" --lib --release --adrenotools \
+  --out <pasta-de-saida>
+mkdir -p <pasta-de-saida>/src/hook
+mv <pasta-de-saida>/{libhook_impl,libmain_hook,libfile_redirect_hook,libgsl_alloc_hook}.so \
+  <pasta-de-saida>/src/hook/
+export ADRENO_DIR=<pasta-de-saida>
 ```
 
 ## 4. Launcher
@@ -249,7 +322,7 @@ Confira a assinatura só com verificação (nunca re-assine com apksigner):
 
 ## Regras de versão e assinatura
 
-- `versionCode` só aumenta. Último usado: **1794915277** (launcher v21).
+- `versionCode` só aumenta. Último usado: **1794971504** (launcher v22).
   Este repo já marca esse valor; a próxima build precisa de um maior
   (`VERCODE` padrão é o timestamp Unix do build).
 - APK assinado com outra chave NÃO instala por cima do anterior:

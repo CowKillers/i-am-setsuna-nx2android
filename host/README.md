@@ -96,20 +96,32 @@ DM_GAMES_DIR=<este-repo>/profile \
 
 ## Limite honesto
 
-O host da v21 (SHA `0578c08f…`, 1.712.184 bytes) foi buildado a partir
-de um fork-local do nx2android que carrega outras alterações não
-commitadas de outros projetos. A cola do áudio **está** neste
-repositório desde o terceiro commit: o despachante `hle_audren_sf.c`
-e os 6 patches acima — verificados por aplicação num checkout limpo
-do upstream (`git apply` sem rejeições, e os arquivos resultantes
-contêm as declarações e os ganchos do audren; os 4 arquivos de patch
-integral saem byte-idênticos aos do fork).
+O host da v22 (o mesmo da v20/v21, SHA `0578c08f…`, 1.712.184 bytes)
+foi buildado a partir de um fork-local do nx2android que carrega
+outras alterações não commitadas de outros projetos. A cola do áudio
+**está** neste repositório desde o terceiro commit: o despachante
+`hle_audren_sf.c` e os 6 patches acima.
 
-Mas o build a partir do repo segue **não provado**, e o host
-resultante pode diferir do hash da v21: o fork também carrega
-alterações de outros projetos que alimentam o build do host e ficam
-fora daqui de propósito (a linha do Astroneer em `main.c`, os gates
-de observação em `dm.h`, os arquivos de diagnóstico
-`hle_astro_*.c` / `hle_ggc2_diag.c`, o tema e a mira por toque do
-outro projeto em `front_android.c`). O caminho acima é o
+Os 6 patches foram **re-based em 29/11/2026 contra o upstream
+`f451c14`**: 4 deles tinham divergido (o upstream ganhou
+`hle_rebind_system_event`, o serviço `bt`/`btm:u`, o `h_close_event`
+e o `g_ime_on` desde a verificação original de 18/11). A verificação
+do re-base foi por **leitura de contexto** (cada hunk conferido
+linha a linha contra o upstream atual, com um verificador que
+reproduz a regra de casamento do `git apply`) — não por `git apply`
+de verdade, porque o build de prova a partir do repo ainda não foi
+executado. O `git apply` dos patches re-based é o passo que falta
+para provar o build; até lá, o build a partir do repo segue **não
+provado**, e o host resultante pode diferir do hash da v22: o fork
+também carrega alterações de outros projetos que alimentam o build
+do host e ficam fora daqui de propósito (a linha do Astroneer em
+`main.c`, os gates de observação em `dm.h`, os arquivos de
+diagnóstico `hle_astro_*.c` / `hle_ggc2_diag.c`, o tema e a mira por
+toque do outro projeto em `front_android.c`). O caminho acima é o
 documentado, não um build provado.
+
+Nota: a linha de log `custom GPU driver via adrenotools` (que o
+`launcher/build.sh` antigo exigia no `.so`) só existe no fork-local;
+no upstream ela virou `Vulkan driver %s through adrenotools`. O gate
+do `build.sh` agora exige só o marcador `DM_VK_DRIVER`, que existe
+nos dois. Não reponha o gate antigo.

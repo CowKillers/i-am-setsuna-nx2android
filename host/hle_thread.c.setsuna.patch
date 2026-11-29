@@ -3,6 +3,9 @@
 # (SVC 0x15, tipo O_TMEM no CloseHandle), hle_signal_event e hle_clear_event.
 # Sem este patch o host não linka (hle_audren.c chama as quatro funções).
 # Todos os hunks do diff do fork; nada de outro projeto.
+# Re-based 29/11/2026 contra o upstream f451c14: o CloseHandle virou
+# h_close_event (o ramo O_TMEM agora é um else-if próprio, com chaves); o
+# hunk 3 (append) foi ancorado no fim real do arquivo (linha 1076).
 # Aplicar a partir da raiz do checkout do nx2android:
 #   git apply <este-repo>/host/hle_thread.c.setsuna.patch
 
@@ -18,16 +21,26 @@ diff --git a/nxnative/dm/host/hle_thread.c b/nxnative/dm/host/hle_thread.c
  // Service-layer SystemEvent bindings (see hle_bind_system_event): guest SystemEventType address → the write-end handle of its kernel event.
  // An entry lives as long as that handle: CloseHandle on it removes the entry (se_unbind), so a SystemEvent destroyed and created again at the same address gets a new kernel event.
  // Entries used to stay forever: the second bind returned early, the new event was never created and signals went to the closed handle (or to whatever event reused its number).
-@@ -932,6 +932,8 @@ static int svc_thread_impl(int num, uint64_t *regs) {
-             if (g_h[i].type == O_EVENT_W) se_unbind((uint32_t)regs[0]);
-             event_t *e = g_h[i].obj; if (--e->refs == 0) free(e);
-             g_h[i].type = O_FREE; g_h[i].obj = NULL;
-+        } else if (i > 0 && i < MAX_H && g_h[i].type == O_TMEM) {   // a transfer memory: just free the record
+@@ -989,12 +989,15 @@ static int svc_thread_impl(int num, uint64_t *regs) {
+     case 0x16: {  // CloseHandle(w0): an event is freed only when both ends are closed; after a thread handle is closed the slot is recycled, and the object is freed once the thread has also exited
+         G_lock();
+         unsigned i = (uint32_t)regs[0] - 0x1000;
+         if (i > 0 && i < MAX_H && (g_h[i].type == O_EVENT_R || g_h[i].type == O_EVENT_W)) h_close_event((uint32_t)regs[0]);
++        else if (i > 0 && i < MAX_H && g_h[i].type == O_TMEM) {   // a transfer memory: just free the record
 +            free(g_h[i].obj); g_h[i].type = O_FREE; g_h[i].obj = NULL;
-         } else if (i > 0 && i < MAX_H && g_h[i].type == O_THREAD) {
++        }
+         else if (i > 0 && i < MAX_H && g_h[i].type == O_THREAD) {
              thr_t *t = g_h[i].obj;
              g_h[i].type = O_FREE; g_h[i].obj = NULL;
-@@ -1001,3 +1003,43 @@ void hle_clear_system_event(void *ev) {   // Clear a bound service-layer SystemE
+             t->closed = 1;
+             if (t->exited) thr_free(t);
+         }
+         pthread_mutex_unlock(&G);
+         regs[0] = 0; return 1;
+@@ -1076,6 +1076,46 @@ void hle_clear_system_event(void *ev) {   // Clear a bound service-layer SystemE
+         event_t *e = h_get(wh, O_EVENT_W);
+         if (!e) die("SystemEvent write-end handle invalid %#x", wh);
+         e->signaled = 0;
      }
      pthread_mutex_unlock(&G);
  }

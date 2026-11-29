@@ -2,30 +2,34 @@
 # Sessões com objeto (0 = manager, 2 = renderer), "audren:u" na lista de
 # serviços, sf_new_session_obj, e o despacho para audren_sf_handle em
 # h_sf_Send. Todos os hunks do diff do fork; nada de outro projeto.
+# Re-based 29/11/2026 contra o upstream f451c14: o hunk 1 virou 1a+1b (o
+# upstream ganhou sf_event/svc_thread entre sf_served e sf_slot); sf_served
+# agora mescla "audren:u" na lista do upstream (olsc:u, bt, btm:u); o hunk 4
+# ganhou o bloco bt/btm:u e o LOG novo como contexto (a linha de LOG mudou).
 # Aplicar a partir da raiz do checkout do nx2android:
 #   git apply <este-repo>/host/hle_sf.c.setsuna.patch
 
 diff --git a/nxnative/dm/host/hle_sf.c b/nxnative/dm/host/hle_sf.c
 --- a/nxnative/dm/host/hle_sf.c
 +++ b/nxnative/dm/host/hle_sf.c
-@@ -13,22 +13,35 @@
- 
+@@ -16,6 +16,14 @@
  #define SF_H0 0xd0000u   // session handles: outside the kernel handle table (0x1000 + slot, 4096 slots, hle_thread.c)
  #define SF_MAX 64
 -static struct { char name[16]; int used, domain; unsigned seen; } g_sf[SF_MAX];
 +static struct { char name[16]; int used, domain; unsigned seen; unsigned obj; } g_sf[SF_MAX];   // obj: the service object the session serves (0 = manager/root, 2 = audren renderer)
  static pthread_mutex_t g_sf_mu = PTHREAD_MUTEX_INITIALIZER;
--static const char *const sf_served[] = {"olsc:u"};
-+static const char *const sf_served[] = {"olsc:u", "audren:u"};
+-static const char *const sf_served[] = {"olsc:u", "bt", "btm:u"};
++static const char *const sf_served[] = {"olsc:u", "bt", "btm:u", "audren:u"};
 +// audren:u (I am Setsuna, Unity 5.5, SDK 1): the game connects to the audio
 +// renderer service directly through HIPC and aborts on ResultNotRegistered;
 +// the host implements the service itself (hle_audren_sf.c + the mixer in
 +// hle_audren.c), because the SDK 1 app carries no server-side audio code.
-+// DIVERGENCE from upstream (upstream serves only olsc:u): the in-process
++// DIVERGENCE from upstream (upstream serves olsc:u, bt, btm:u): the in-process
 +// renderer (hle_audren.c) takes over the SDK functions, but a game that
 +// connects to the service itself never reaches them, so the IPC service is
 +// what engages here.
- 
+ int svc_thread(int num, uint64_t *regs);
+@@ -29,12 +37,17 @@
  static int sf_slot(uint32_t h) {
      unsigned i = h - SF_H0;
      return i < SF_MAX && g_sf[i].used ? (int)i : -1;
@@ -45,10 +49,7 @@ diff --git a/nxnative/dm/host/hle_sf.c b/nxnative/dm/host/hle_sf.c
 +// CMIF server does the same): the object gets a session of its own, so later
 +// requests on it route to that object. Declared in dm.h.
 +uint32_t sf_new_session_obj(const char *name, unsigned obj) { return sf_new_obj(name, 0, obj); }
- 
- HLE_FORCE("_ZN2nn2sf4hipc31InitializeHipcServiceResolutionEv", "service name resolution (connects to sm); the host resolves the names it serves itself", Result, h_sf_InitRes, void) { return RES_OK; }
- HLE_FORCE("_ZN2nn2sf4hipc29FinalizeHipcServiceResolutionEv", "service name resolution (sm)", void, h_sf_FinRes, void) {}
-@@ -42,7 +55,9 @@ HLE_FORCE("_ZN2nn2sf4hipc20ConnectToHipcServiceEPNS_3svc6HandleEPKc", "connect t
+@@ -51,7 +64,9 @@ HLE_FORCE("_ZN2nn2sf4hipc20ConnectToHipcServiceEPNS_3svc6HandleEPKc", "connect t
  HLE_FORCE("_ZN2nn2sf4hipc24CloseClientSessionHandleENS_3svc6HandleE", "close a session (kernel handle) → the host session", void, h_sf_Close, uint32_t h) {
      int i = sf_slot(h);
      if (i < 0) { LOG("[RED] sf: CloseClientSessionHandle on %#x, not a host session", h); return; }
@@ -59,7 +60,7 @@ diff --git a/nxnative/dm/host/hle_sf.c b/nxnative/dm/host/hle_sf.c
  }
  // Control requests: the pointer buffer is the server's receive buffer for X descriptors (none: the host reads them in place), the domain conversion makes the session's object 1, a duplicate
  // is a new session to the same object
-@@ -54,12 +69,12 @@ HLE_FORCE("_ZN2nn2sf4hipc6client22ConvertSessionToDomainEPNS0_4cmif18CmifDomainO
+@@ -63,12 +78,12 @@ HLE_FORCE("_ZN2nn2sf4hipc6client22ConvertSessionToDomainEPNS0_4cmif18CmifDomainObjectIdENS_3svc6HandleE", "control request: convert a session to a domain → the host session's object 1", Result, h_sf_ToDomain,
            uint32_t *out, uint32_t h) {
      int i = sf_slot(h);
      if (i < 0) { LOG("[RED] sf: ConvertSessionToDomain on %#x, not a host session", h); return RES_FAIL; }
@@ -74,7 +75,7 @@ diff --git a/nxnative/dm/host/hle_sf.c b/nxnative/dm/host/hle_sf.c
  }
  HLE_FORCE("_ZN2nn2sf4hipc6client18DuplicateSessionExEPNS_3svc6HandleES4_j", "control request: clone a session (with a tag) → a new host session to the same service", Result, h_sf_DupEx,
            uint32_t *out, uint32_t h, unsigned tag) { (void)tag; return h_sf_Dup(out, h); }
-@@ -69,21 +84,32 @@ HLE_FORCE("_ZN2nn2sf4hipc15SendSyncRequestENS_3svc6HandleEPvm", "send a request
+@@ -78,40 +93,51 @@ HLE_FORCE("_ZN2nn2sf4hipc15SendSyncRequestENS_3svc6HandleEPvm", "send a request
      int i = sf_slot(h);
      if (i < 0 || size < 0x40) { LOG("[RED] sf: SendSyncRequest on %#x (%llu bytes), not a host session", h, (unsigned long long)size); return 0xe401u; }   // kernel ResultInvalidHandle
      uint8_t *base = (uint8_t *)m;
@@ -108,4 +109,23 @@ diff --git a/nxnative/dm/host/hle_sf.c b/nxnative/dm/host/hle_sf.c
 +        return audren_sf_handle(base, size, dom, obj, cmd, ndw, ver, hin, desc, na, nb);   // the audio renderer service (hle_audren_sf.c), not the generic zeroed response
      unsigned key = (obj & 0xff) << 16 | (cmd & 0xffff);   // log each object / command once
      pthread_mutex_lock(&g_sf_mu); int first = g_sf[i].seen != key; g_sf[i].seen = key; pthread_mutex_unlock(&g_sf_mu);
-     if (first || trace) LOG("sf: %s object %u command %u (%u data words in): success, zeroed output", g_sf[i].name, obj, cmd, ndw);
+     uint32_t handle = 0, special = 0, child = 0; int acquired = 0; Result result = RES_OK;
+     if (!strcmp(g_sf[i].name, "bt")) {
+         if (cmd == 9) { handle = sf_event(); special = 2; }   // RegisterBleEvent: one copied event handle
+         else result = RES_FAIL;   // no connected GATT peers or pending LE events
+     } else if (!strcmp(g_sf[i].name, "btm:u") && (!dom || obj == 1)) {
+         if (cmd == 0) {   // IBtmUser::GetCore: a domain object, or one moved session handle
+             if (dom) child = 2;
+             else { handle = sf_new("btm:core", 0); special = 0x20; }
+         } else result = RES_FAIL;
+     } else if (!strcmp(g_sf[i].name, "btm:core") || (!strcmp(g_sf[i].name, "btm:u") && obj == 2)) {
+         switch (cmd) {
+         case 0: case 17: case 21: case 26: case 33:   // scan, connection, pairing, discovery and MTU events
+             handle = sf_event(); special = 2; acquired = 1; break;
+         case 1: case 2: case 3: case 4: case 5: case 6: case 7: case 8: case 9: case 10:
+         case 20: case 25: case 27: case 28: case 29: case 30: case 31: case 32: case 36: case 37:
+             break;   // scans/registrations succeed; enumeration returns zero entries and lookups return false
+         default: result = RES_FAIL; break;   // cannot connect, pair or configure a device that is absent
+         }
+     }
+     if (first || trace) LOG("sf: %s object %u command %u (%u data words in): result %#x, handle %#x, child %u", g_sf[i].name, obj, cmd, ndw, result, handle, child);

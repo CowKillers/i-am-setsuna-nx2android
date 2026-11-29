@@ -41,8 +41,12 @@ cp "$HOST_SO" "$BUILD/libdmhost.so"
 HOST_SHA="$(sha256sum "$BUILD/libdmhost.so" | cut -d' ' -f1)"
 echo "host sha=$HOST_SHA bytes=$(stat -c%s "$BUILD/libdmhost.so")"
 if [ -n "$EXPECTED_HOST_SHA" ]; then [ "$HOST_SHA" = "$EXPECTED_HOST_SHA" ] || { echo "FAIL: host nao e o host esperado"; exit 1; }; fi
-strings "$BUILD/libdmhost.so" | grep -q "custom GPU driver via adrenotools" || { echo "FAIL: host sem marcador adrenotools"; exit 1; }
 strings "$BUILD/libdmhost.so" | grep -q "DM_VK_DRIVER" || { echo "FAIL: host sem marcador DM_VK_DRIVER"; exit 1; }
+# Nota: o gate antigo também exigia "custom GPU driver via adrenotools",
+# mas essa linha de log só existe no fork-local (gfx_vk_core.c do fork);
+# no upstream ela virou "Vulkan driver %s through adrenotools" e o
+# marcador que sobrevive no .so é o DM_VK_DRIVER (acima). Não repor o
+# gate antigo: ele reprovaria um host buildado a partir do repo.
 
 echo "[1/6] aapt2 compile res"
 "$BT/aapt2" compile --dir "$ROOT/android/res" -o "$BUILD/compiled_res.zip"

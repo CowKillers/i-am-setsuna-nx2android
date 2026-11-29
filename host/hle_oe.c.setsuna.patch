@@ -7,7 +7,7 @@
 diff --git a/nxnative/dm/host/hle_oe.c b/nxnative/dm/host/hle_oe.c
 --- a/nxnative/dm/host/hle_oe.c
 +++ b/nxnative/dm/host/hle_oe.c
-@@ -72,6 +72,7 @@ void dm_focus_set(int st) {
+@@ -73,6 +73,7 @@ void dm_focus_set(int st) {
      if (st == 3 && atomic_load(&g_focus_mode) == 1) st = 2;
      if (st == 1) atomic_store(&g_focus_in_ns, now_ns());
      if (atomic_exchange(&g_focus, st) == st) return;
